@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>心海流光</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #000; overflow: hidden; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H;
+
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ═════════════════════════════════════════
+//  心形曲线查表
+// ═════════════════════════════════════════
+const HEART_SCALE = Math.min(W / 75, H / 50);
+let heartCX = W / 2, heartCY = H / 2 - 10;
+
+const LUT_SIZE = 360;
+const lutCurve = [], lutNormal = [], lutScreen = [];
+
+function buildLUT() {
+  lutCurve.length = lutNormal.length = lutScreen.length = 0;
+  heartCX = W / 2; heartCY = H / 2 - 10;
+  for (let i = 0; i < LUT_SIZE; i++) {
+    const t = 2 * Math.PI * i / LUT_SIZE;
+    const s = Math.sin(t), c = Math.cos(t);
+    const x = 16 * (s ** 3);
+    const y = 13*c - 5*Math.cos(2*t) - 2*Math.cos(3*t) - Math.cos(4*t);
+    const dx = 48 * s * s * c;
+    const dy = -13*s + 10*Math.sin(2*t) + 6*Math.sin(3*t) + 4*Math.sin(4*t);
+    const nl = Math.hypot(dx, dy) || 1;
+    lutCurve.push([x, y]);
+    lutNormal.push([-dy/nl, dx/nl]);
+    lutScreen.push([heartCX + x * HEART_SCALE, heartCY - y * HEART_SCALE]);
+  }
+}
+buildLUT();
+window.addEventListener('resize', () => { resize(); HEART_SCALE; buildLUT(); });
+
+function curve(t) {
+  const idx = Math.floor(((t % (2*Math.PI) + 2*Math.PI) % (2*Math.PI)) / (2*Math.PI) * LUT_SIZE) % LUT_SIZE;
+  return lutCurve[idx];
+}
+function normal(t) {
+  const idx = Math.floor(((t % (2*Math.PI) + 2*Math.PI) % (2*Math.PI)) / (2*Math.PI) * LUT_SIZE) % LUT_SIZE;
+  return lutNormal[idx];
+}
+function toScreen(mx, my) {
+  return [heartCX + mx * HEART_SCALE, heartCY - my * HEART_SCALE];
+}
+function nearestT(sx, sy) {
+  let bestT = Math.PI, bestD = Infinity;
+  for (let i = 0; i < LUT_SIZE; i++) {
+    const [cx, cy] = lutScreen[i];
+    const d = (cx-sx)*(cx-sx) + (cy-sy)*(cy-sy);
+    if (d < bestD) { bestD = d; bestT = 2*Math.PI*i/LUT_SIZE; }
+  }
+  return bestT;
+}
+function spawnT() {
+  const [bx, by] = lutScreen[LUT_SIZE/2];
+  const a = Math.random() * 2*Math.PI;
+  const r = Math.random() * 45;
+  return nearestT(bx + Math.cos(a)*r, by + Math.sin(a)*r);
+}
+
+// ═════════════════════════════════════════
+//  背景星星
+// ═════════════════════════════════════════
+class Star {
+  constructor(w, h) {
+    this.x = Math.random() * w;
+    this.y = Math.random() * h;
+    this.size = 0.3 + Math.random() * 1.2;
+    this.phase = Math.random() * Math.PI * 2;
+    this.speed = 0.4 + Math.random() * 2;
+    this.max = 18 + Math.random() * 40;
+  }
+  update(dt) { this.phase += this.speed * dt; }
+  draw(ctx) {
+    const a = (0.22 + 0.78 * Math.abs(Math.sin(this.phase))) * this.max;
+    if (a < 4) return;
+    ctx.fillStyle = `rgb(${a|0},${a|0},${Math.min(48, a*1.15|0)})`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, Math.max(1, this.size|0), 0, Math.PI*2);
+    ctx.fill();
+  }
+}
+
+let stars = [];
+function initStars() {
+  stars = Array.from({length: 160}, () => new Star(W, H));
+}
+initStars();
+window.addEventListener('resize', initStars);
+
+// ═════════════════════════════════════════
+//  内部冰蓝粒子
+// ═════════════════════════════════════════
+const TRAIL_LEN = 28;
+const HEAD_INNER = [100, 200, 255];
+const TAIL_INNER = [30, 80, 160];
+
+class InnerParticle {
+  constructor() {
+    this.history = [];
+    this.jx = this.jy = 0;
+    this.jp = Math.random() * Math.PI*2;
+    this.jf = 2.5 + Math.random() * 3.5;
+    this.ja = 0.2 + Math.random() * 0.4;
+    this.r = 1.5 + Math.random() * 1.3;
+    this.ph = Math.random() * Math.PI*2;
+    this.fk = 2 + Math.random() * 3;
+    this.reset(true);
+  }
+  reset(first) {
+    this.t = spawnT();
+    this.dir = Math.random() < 0.5 ? 1 : -1;
+    this.spd = 0.05 + Math.random() * 0.18;
+    this.off = -1.2 - Math.random() * 4.3;
+    this.history.length = 0;
+    const n = first ? TRAIL_LEN/2 : 2;
+    for (let i = 0; i < n; i++) {
+      const [mx,my] = curve(this.t);
+      const [nx,ny] = normal(this.t);
+      this.history.push(toScreen(mx + nx*this.off, my + ny*this.off));
+    }
+    if (!this.history.length) this._step();
+  }
+  _step() {
+    const [mx,my] = curve(this.t);
+    const [nx,ny] = normal(this.t);
+    this.history.push(toScreen(mx + nx*this.off + this.jx, my + ny*this.off + this.jy));
+    if (this.history.length > TRAIL_LEN) this.history.shift();
+  }
+  update(dt) {
+    this.t += this.spd * this.dir * dt;
+    const tn = ((this.t % (2*Math.PI)) + 2*Math.PI) % (2*Math.PI);
+    if ((this.dir > 0 && tn < 0.08) || (this.dir < 0 && tn > 6.20)) this.reset(false);
+    this.jp += this.jf * dt;
+    this.jx = Math.sin(this.jp*1.3) * this.ja * 0.05;
+    this.jy = Math.cos(this.jp) * this.ja * 0.03;
+    this._step();
+  }
+  draw(ctx, time) {
+    const pts = this.history;
+    if (pts.length < 2) return;
+    const b = Math.max(0.06, 0.4 + 0.6*Math.sin(this.ph + time*this.fk));
+    for (let i = 1; i < pts.length; i++) {
+      const r = i / (pts.length - 1);
+      const a = (130 * r * b) | 0;
+      if (a < 3) continue;
+      const w = Math.max(1, (this.r * (0.2 + 0.7*r)) | 0);
+      const cr = (TAIL_INNER[0] + (HEAD_INNER[0]-TAIL_INNER[0])*r) | 0;
+      const cg = (TAIL_INNER[1] + (HEAD_INNER[1]-TAIL_INNER[1])*r) | 0;
+      const cb = (TAIL_INNER[2] + (HEAD_INNER[2]-TAIL_INNER[2])*r) | 0;
+      ctx.strokeStyle = `rgba(${cr},${cg},${cb},${(a/255).toFixed(3)})`;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(pts[i-1][0], pts[i-1][1]);
+      ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    }
+    const [hx, hy] = pts[pts.length-1];
+    const r2 = Math.max(1, (this.r * b) | 0);
+    const ga = (80 * b) | 0;
+    ctx.fillStyle = `rgba(${HEAD_INNER[0]},${HEAD_INNER[1]},${HEAD_INNER[2]},${(ga/255).toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(hx, hy, r2*2.5, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = `rgba(${HEAD_INNER[0]},${HEAD_INNER[1]},${HEAD_INNER[2]},${Math.min(1, 200*b/255).toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(hx, hy, r2, 0, Math.PI*2); ctx.fill();
+  }
+}
+
+// ═════════════════════════════════════════
+//  外圈亮白 + 流彩拖尾粒子
+// ═════════════════════════════════════════
+const PALETTES = [
+  [[220,180,250],[150,100,200]],
+  [[200,190,255],[120,100,190]],
+  [[180,210,255],[90,130,200]],
+  [[240,210,245],[160,120,180]],
+  [[210,220,255],[130,140,200]],
+];
+
+class OuterParticle {
+  constructor() {
+    this.history = [];
+    this.jx = this.jy = 0;
+    this.jp = Math.random()*Math.PI*2;
+    this.jf = 2.5 + Math.random()*3;
+    this.ja = 0.08 + Math.random()*0.17;
+    this.r = 2 + Math.random()*1.2;
+    this.ph = Math.random()*Math.PI*2;
+    this.fk = 1.5 + Math.random()*2;
+    const p = PALETTES[Math.floor(Math.random()*PALETTES.length)];
+    this.headC = p[0]; this.tailC = p[1];
+    this.reset(true);
+  }
+  reset(first) {
+    this.t = spawnT();
+    this.dir = Math.random()<0.5 ? 1 : -1;
+    this.spd = 0.04 + Math.random()*0.09;
+    this.off = 0.05 + Math.random()*0.55;
+    this.history.length = 0;
+    const n = first ? 10 : 2;
+    for (let i=0; i<n; i++) {
+      const [mx,my]=curve(this.t); const [nx,ny]=normal(this.t);
+      this.history.push(toScreen(mx+nx*this.off, my+ny*this.off));
+    }
+    if (!this.history.length) this._step();
+  }
+  _step() {
+    const [mx,my]=curve(this.t); const [nx,ny]=normal(this.t);
+    this.history.push(toScreen(mx+nx*this.off+this.jx, my+ny*this.off+this.jy));
+    if (this.history.length>20) this.history.shift();
+  }
+  update(dt) {
+    this.t += this.spd*this.dir*dt;
+    const tn=((this.t%(2*Math.PI))+2*Math.PI)%(2*Math.PI);
+    if ((this.dir>0&&tn<0.08)||(this.dir<0&&tn>6.20)) this.reset(false);
+    this.jp+=this.jf*dt;
+    this.jx=Math.sin(this.jp*1.3)*this.ja*0.05;
+    this.jy=Math.cos(this.jp)*this.ja*0.03;
+    this._step();
+  }
+  draw(ctx, time) {
+    const pts=this.history;
+    if (pts.length<2) return;
+    const b=Math.max(0.06, 0.7+0.3*Math.sin(this.ph+time*this.fk));
+    for (let i=1; i<pts.length; i++) {
+      const r=i/(pts.length-1);
+      const a=(180*r*b)|0; if(a<4) continue;
+      const w=Math.max(1,(this.r*(0.15+0.7*r))|0);
+      const cr=(this.tailC[0]+(this.headC[0]-this.tailC[0])*r)|0;
+      const cg=(this.tailC[1]+(this.headC[1]-this.tailC[1])*r)|0;
+      const cb=(this.tailC[2]+(this.headC[2]-this.tailC[2])*r)|0;
+      ctx.strokeStyle=`rgba(${cr},${cg},${cb},${(a/255).toFixed(3)})`;
+      ctx.lineWidth=w;
+      ctx.beginPath(); ctx.moveTo(pts[i-1][0],pts[i-1][1]); ctx.lineTo(pts[i][0],pts[i][1]); ctx.stroke();
+    }
+    const [hx,hy]=pts[pts.length-1];
+    const r2=Math.max(1,(this.r*b)|0);
+    const ga=(60*b)|0;
+    ctx.fillStyle=`rgba(255,255,255,${(ga/255).toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(hx,hy,r2*2,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=`rgba(255,255,255,${Math.min(1,230*b/255).toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(hx,hy,r2,0,Math.PI*2); ctx.fill();
+  }
+}
+
+// ═════════════════════════════════════════
+//  主循环
+// ═════════════════════════════════════════
+const inner = Array.from({length: 580}, () => new InnerParticle());
+const outer = Array.from({length: 260}, () => new OuterParticle());
+
+let time = 0, last = performance.now();
+
+// 重建粒子（窗口 resize 后）
+window.addEventListener('resize', () => {
+  inner.length = 0; outer.length = 0;
+  for (let i=0; i<580; i++) inner.push(new InnerParticle());
+  for (let i=0; i<260; i++) outer.push(new OuterParticle());
+});
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.12) dt = 0.12;
+  time += dt;
+
+  // 更新
+  stars.forEach(s => s.update(dt));
+  inner.forEach(p => p.update(dt));
+  outer.forEach(p => p.update(dt));
+
+  // 绘制
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  // 星星（用 lighter 叠加星星也微微发光）
+  stars.forEach(s => s.draw(ctx));
+
+  // 粒子层（用 lighter 模式实现 additive 叠加）
+  ctx.globalCompositeOperation = 'lighter';
+  inner.forEach(p => p.draw(ctx, time));
+  outer.forEach(p => p.draw(ctx, time));
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
